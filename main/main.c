@@ -1,7 +1,8 @@
 /*
  * Torque Tightening Station Firmware for ESP32-P4-Function-EV-Board + 7" LCD (touch)
  *
- * Boots into a WiFi network picker, then a torque-tool IP entry screen, then
+ * Boots the C6 as a permanent, offline WiFi access point (no phone hotspot,
+ * no internet uplink), then straight into a torque-tool IP entry screen, then
  * connects to the tool over Open Protocol (TCP) and shows live tightening
  * results (OK/NOT OK, torque, angle, timestamp) alongside a manual counter.
  * Uses the official Espressif BSP for esp32_p4_function_ev_board, which
@@ -13,17 +14,14 @@
 #include "lvgl.h"
 
 #include "wifi_manager.h"
-#include "ui_wifi_screen.h"
 #include "ui_tool_screen.h"
 
 static const char *TAG = "app_main";
 
-/* Testing defaults: auto-connect to this network instead of requiring the
- * scan/select/password flow on every boot. Falls back to the scan screen
- * automatically if this connection fails (see ui_tool_screen.c). Remove
- * once the target deployment network is finalized. */
-#define DEFAULT_WIFI_SSID     "picksmart"
-#define DEFAULT_WIFI_PASSWORD "123456789"
+/* Provision these exact SSID/password into the tool's own WiFi dashboard
+ * once - it then auto-joins this AP whenever it's broadcasting. */
+#define AP_SSID     "picksmart"
+#define AP_PASSWORD "123456789"
 
 void app_main(void)
 {
@@ -51,11 +49,10 @@ void app_main(void)
     bsp_display_start_with_config(&cfg);
     bsp_display_backlight_on();
 
-    ESP_ERROR_CHECK(wifi_manager_init());
-    wifi_manager_connect(DEFAULT_WIFI_SSID, DEFAULT_WIFI_PASSWORD);
+    ESP_ERROR_CHECK(wifi_manager_init(AP_SSID, AP_PASSWORD));
 
     /* LVGL calls must be wrapped in lock/unlock when done outside the LVGL task */
     bsp_display_lock(0);
-    ui_tool_screen_show_connecting("Connecting to WiFi...");
+    ui_tool_screen_show_ip_entry();
     bsp_display_unlock();
 }

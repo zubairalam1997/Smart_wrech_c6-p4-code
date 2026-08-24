@@ -6,54 +6,40 @@
 #include "app_state.h"
 
 /*
- * Initializes NVS, netif, the default event loop and the WiFi driver in
- * station mode. Sets WIFI_STORAGE_RAM so credentials passed to
- * wifi_manager_connect() are never written to flash.
+ * Brings up the C6 as a permanent, offline WiFi access point - no internet
+ * uplink, no phone hotspot. The torque tool (which only ever joins a
+ * network, never hosts one) is provisioned once via its own dashboard with
+ * this SSID/password and then auto-joins it whenever this AP is broadcasting.
+ *
+ * The AP netif is given the static address 192.168.1.1/24, so the tool's
+ * own statically-configured address (192.168.1.168) is reachable the moment
+ * it associates - no DHCP round-trip needed on either side.
+ *
+ * Initializes NVS, netif, the default event loop and the WiFi driver. The
+ * AP is up by the time this returns (or it aborts via ESP_ERROR_CHECK on
+ * failure) - unlike station mode, there is no separate async "connecting"
+ * step to wait for.
  */
-esp_err_t wifi_manager_init(void);
+esp_err_t wifi_manager_init(const char *ap_ssid, const char *ap_password);
 
 /*
- * Returns the queue WiFi events are posted to. WiFi events fire on the
- * default event-loop task, which has a small stack - this task only ever
- * posts the small wifi_mgr_event_t enum here, never touches LVGL directly.
- * Consumers should drain this queue from an lv_timer on the LVGL task,
- * the same pattern used for Open Protocol results (see ui_main_screen_get_op_queue).
+ * Returns the queue WIFI_MGR_EVT_STA_JOINED/LEFT events are posted to, e.g.
+ * to show whether the tool is currently associated. Events fire on the
+ * default event-loop task, which has a small stack - consumers should
+ * drain this queue from an lv_timer on the LVGL task rather than touching
+ * LVGL directly from a callback here.
  */
 QueueHandle_t wifi_manager_get_event_queue(void);
 
-/* Starts an asynchronous scan; results arrive via WIFI_MGR_EVT_SCAN_DONE. */
-esp_err_t wifi_manager_start_scan(void);
+/* True once at least one client (expected to be the tool) is associated. */
+bool wifi_manager_is_station_connected(void);
 
-/* Copies up to max_count scan results into out. Returns the number copied. */
-int wifi_manager_get_scan_results(wifi_ap_info_t *out, int max_count);
+/* SSID/password this AP is broadcasting - the values to hand the tool's
+ * own provisioning dashboard. */
+const char *wifi_manager_get_ssid(void);
+const char *wifi_manager_get_password(void);
 
-/* Connects to the given SSID. Pass NULL/"" password for open networks. */
-esp_err_t wifi_manager_connect(const char *ssid, const char *password);
-
-/* Re-attempts the most recent wifi_manager_connect() call with the same
- * SSID/password, without the caller needing to remember them. */
-esp_err_t wifi_manager_reconnect(void);
-
-bool wifi_manager_is_connected(void);
-
-/* SSID passed to the most recent wifi_manager_connect() call, or "" if none yet. */
-const char *wifi_manager_get_connected_ssid(void);
-
-/* Dotted-decimal IP/gateway currently in use (DHCP-leased or static), or "" if not connected. */
+/* Dotted-decimal address of this AP - always "192.168.1.1". Also the
+ * gateway address any joining station (the tool included) should use. */
 const char *wifi_manager_get_ip_str(void);
 const char *wifi_manager_get_gateway_str(void);
-
-/*
- * Forces a static IP instead of DHCP on the next connect (netmask fixed at
- * 255.255.255.0 by the UI that calls this - pass whatever netmask you need
- * directly if calling from elsewhere). Takes effect on the next
- * wifi_manager_connect()/wifi_manager_reconnect() call - call
- * wifi_manager_reconnect() right after this to apply it immediately.
- */
-esp_err_t wifi_manager_set_static_ip(const char *ip, const char *netmask, const char *gateway);
-
-/* Reverts to normal DHCP addressing. Call wifi_manager_reconnect() after
- * this to pick up a fresh DHCP-assigned address immediately. */
-void wifi_manager_use_dhcp(void);
-
-bool wifi_manager_is_static_ip_enabled(void);

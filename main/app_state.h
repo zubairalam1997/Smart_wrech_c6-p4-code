@@ -6,22 +6,15 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "esp_wifi_types.h"
 
-#define WIFI_MGR_MAX_APS 30
-
-typedef struct {
-    char ssid[33];
-    int8_t rssi;
-    wifi_auth_mode_t authmode;
-} wifi_ap_info_t;
-
+/*
+ * The C6 now runs as a permanent, offline soft-AP (see wifi_manager.c) -
+ * these events report a client (the torque tool) joining/leaving that AP,
+ * not the C6 joining someone else's network.
+ */
 typedef enum {
-    WIFI_MGR_EVT_SCAN_DONE,
-    WIFI_MGR_EVT_CONNECTED,
-    WIFI_MGR_EVT_GOT_IP,
-    WIFI_MGR_EVT_CONNECT_FAILED,
-    WIFI_MGR_EVT_DISCONNECTED,
+    WIFI_MGR_EVT_STA_JOINED,
+    WIFI_MGR_EVT_STA_LEFT,
 } wifi_mgr_event_t;
 
 typedef struct {

@@ -1,7 +1,5 @@
 #pragma once
 
-/* Screen 1: WiFi access point scan list. */
-void ui_wifi_screen_show_scan(void);
-
-/* Screen 2: password entry (on-screen keyboard) for the given SSID. */
-void ui_wifi_screen_show_password(const char *ssid);
+/* AP info screen: SSID/password to provision into the tool's dashboard,
+ * this AP's fixed IP, and whether the tool is currently associated. */
+void ui_wifi_screen_show_info(void);

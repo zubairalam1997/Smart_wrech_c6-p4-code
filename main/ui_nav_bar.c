@@ -12,16 +12,10 @@
  * lv_msgbox_close_async() defers the actual deletion until after event
  * dispatch finishes, which is the documented-safe way to do this.
  */
-static void nav_wifi_list_cb(lv_event_t *e)
+static void nav_wifi_info_cb(lv_event_t *e)
 {
     lv_msgbox_close_async((lv_obj_t *)lv_event_get_user_data(e));
-    ui_wifi_screen_show_scan();
-}
-
-static void nav_wifi_status_cb(lv_event_t *e)
-{
-    lv_msgbox_close_async((lv_obj_t *)lv_event_get_user_data(e));
-    ui_tool_screen_show_wifi_status();
+    ui_wifi_screen_show_info();
 }
 
 static void nav_tool_connect_cb(lv_event_t *e)
@@ -48,11 +42,8 @@ static void nav_icon_btn_cb(lv_event_t *e)
     lv_msgbox_add_title(mbox, "Navigate");
     lv_msgbox_add_close_button(mbox);
 
-    lv_obj_t *b1 = lv_msgbox_add_footer_button(mbox, "WiFi Networks");
-    lv_obj_add_event_cb(b1, nav_wifi_list_cb, LV_EVENT_CLICKED, mbox);
-
-    lv_obj_t *b2 = lv_msgbox_add_footer_button(mbox, "WiFi Status");
-    lv_obj_add_event_cb(b2, nav_wifi_status_cb, LV_EVENT_CLICKED, mbox);
+    lv_obj_t *b1 = lv_msgbox_add_footer_button(mbox, "WiFi Info");
+    lv_obj_add_event_cb(b1, nav_wifi_info_cb, LV_EVENT_CLICKED, mbox);
 
     lv_obj_t *b3 = lv_msgbox_add_footer_button(mbox, "Tool Connect");
     lv_obj_add_event_cb(b3, nav_tool_connect_cb, LV_EVENT_CLICKED, mbox);
@@ -70,7 +61,6 @@ static void nav_icon_btn_cb(lv_event_t *e)
     lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_width(b1, lv_pct(100));
-    lv_obj_set_width(b2, lv_pct(100));
     lv_obj_set_width(b3, lv_pct(100));
     lv_obj_set_width(b4, lv_pct(100));
     lv_obj_set_width(b5, lv_pct(100));

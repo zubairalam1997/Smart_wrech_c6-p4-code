@@ -21,23 +21,12 @@
 static const char *TAG = "ui_tool_screen";
 
 #define OP_DEFAULT_PORT 60000
-#define WIFI_CONNECT_TIMEOUT_MS 10000
 #define TOOL_CONNECT_TIMEOUT_MS 12000
 
 /* Testing defaults: pre-filled so the tool IP/port screen just needs a tap
  * instead of manual entry. Remove once the deployment tool address is fixed. */
 #define DEFAULT_TOOL_IP   "192.168.1.168"
 #define DEFAULT_TOOL_PORT "60000"
-
-/* Pre-filled defaults for the static IP screen, so it's also just a tap
- * unless a different address is needed. */
-#define DEFAULT_STATIC_IP      "192.168.1.211"
-#define DEFAULT_STATIC_NETMASK "255.255.255.0"
-#define DEFAULT_STATIC_GATEWAY "192.168.1.0"
-
-static lv_obj_t *s_status_label = NULL;
-static lv_timer_t *s_wifi_wait_timer = NULL;
-static TickType_t s_wifi_wait_deadline;
 
 static lv_obj_t *s_ta_ip = NULL;
 static lv_obj_t *s_ta_port = NULL;
@@ -52,21 +41,6 @@ static TickType_t s_tool_connect_deadline;
 static char s_tool_ip_used[64];
 static uint16_t s_tool_port_used;
 
-static lv_obj_t *s_wifi_info_status_label = NULL;
-static lv_obj_t *s_wifi_info_addr_label = NULL;
-static lv_timer_t *s_wifi_info_timer = NULL;
-
-static lv_obj_t *s_ta_static_ip = NULL;
-static lv_obj_t *s_ta_static_gw = NULL;
-/* Remembers the last IP/gateway actually applied (within this boot session),
- * so re-opening the static IP screen pre-fills what was last used instead
- * of always resetting to the hardcoded defaults. */
-static char s_last_static_ip[32] = DEFAULT_STATIC_IP;
-static char s_last_static_gw[32] = DEFAULT_STATIC_GATEWAY;
-
-static void show_wifi_timeout_prompt(const char *message);
-static void show_wifi_status_screen(void);
-static void show_static_ip_entry_screen(void);
 static void show_tool_connecting_screen(const char *ip, uint16_t port, bool fresh_attempt);
 
 static void swap_screen(lv_obj_t *new_scr)
@@ -76,318 +50,6 @@ static void swap_screen(lv_obj_t *new_scr)
     if (old_scr) {
         lv_obj_del(old_scr);
     }
-}
-
-static lv_obj_t *build_connecting_screen(const char *message)
-{
-    lv_obj_t *scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x1E1E2E), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-    lv_obj_t *spinner = lv_spinner_create(scr);
-    lv_obj_set_size(spinner, 60, 60);
-    lv_obj_align(spinner, LV_ALIGN_CENTER, 0, -40);
-
-    s_status_label = lv_label_create(scr);
-    lv_label_set_text(s_status_label, message);
-    lv_obj_set_style_text_color(s_status_label, lv_color_white(), 0);
-    lv_obj_set_style_text_font(s_status_label, &lv_font_montserrat_20, 0);
-    lv_obj_align(s_status_label, LV_ALIGN_CENTER, 0, 40);
-
-    return scr;
-}
-
-/* --- Waiting for WiFi to connect --- */
-
-static void wifi_retry_btn_cb(lv_event_t *e)
-{
-    wifi_manager_reconnect();
-    ui_tool_screen_show_connecting("Connecting to WiFi...");
-}
-
-static void wifi_list_btn_cb(lv_event_t *e)
-{
-    ui_wifi_screen_show_scan();
-}
-
-static void show_wifi_timeout_prompt(const char *message)
-{
-    lv_obj_t *scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x1E1E2E), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-    lv_obj_t *label = lv_label_create(scr);
-    lv_label_set_text(label, message);
-    lv_obj_set_style_text_color(label, lv_color_hex(0xE74C3C), 0);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
-    lv_obj_align(label, LV_ALIGN_CENTER, 0, -40);
-
-    lv_obj_t *retry_btn = lv_btn_create(scr);
-    lv_obj_align(retry_btn, LV_ALIGN_CENTER, -90, 30);
-    lv_obj_add_event_cb(retry_btn, wifi_retry_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *retry_label = lv_label_create(retry_btn);
-    lv_label_set_text(retry_label, "Retry");
-
-    lv_obj_t *list_btn = lv_btn_create(scr);
-    lv_obj_align(list_btn, LV_ALIGN_CENTER, 90, 30);
-    lv_obj_add_event_cb(list_btn, wifi_list_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *list_label = lv_label_create(list_btn);
-    lv_label_set_text(list_label, "WiFi List");
-
-    ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
-    swap_screen(scr);
-}
-
-static void wifi_wait_poll_cb(lv_timer_t *timer)
-{
-    wifi_mgr_event_t evt;
-    QueueHandle_t q = wifi_manager_get_event_queue();
-    while (xQueueReceive(q, &evt, 0) == pdTRUE) {
-        if (evt == WIFI_MGR_EVT_GOT_IP) {
-            lv_timer_del(s_wifi_wait_timer);
-            s_wifi_wait_timer = NULL;
-            /* Per current instruction: just show WiFi connection status/IP
-             * info for now, don't proceed to the tool IP screen or attempt
-             * a tool connection. */
-            show_wifi_status_screen();
-            return;
-        } else if (evt == WIFI_MGR_EVT_CONNECT_FAILED) {
-            lv_timer_del(s_wifi_wait_timer);
-            s_wifi_wait_timer = NULL;
-            show_wifi_timeout_prompt("WiFi connection failed");
-            return;
-        }
-    }
-
-    if (xTaskGetTickCount() >= s_wifi_wait_deadline) {
-        lv_timer_del(s_wifi_wait_timer);
-        s_wifi_wait_timer = NULL;
-        show_wifi_timeout_prompt("WiFi connection timed out");
-    }
-}
-
-/* Stops this screen's poll timer whenever its root object is deleted, no
- * matter which navigation path triggered the delete - the timer would
- * otherwise keep running and eventually touch now-dangling widgets. */
-static void wifi_wait_screen_delete_cb(lv_event_t *e)
-{
-    if (s_wifi_wait_timer) {
-        lv_timer_del(s_wifi_wait_timer);
-        s_wifi_wait_timer = NULL;
-    }
-}
-
-/* --- WiFi status/info screen (tool connection deliberately not attempted) --- */
-
-static void wifi_info_poll_cb(lv_timer_t *timer)
-{
-    wifi_mgr_event_t evt;
-    QueueHandle_t q = wifi_manager_get_event_queue();
-    while (xQueueReceive(q, &evt, 0) == pdTRUE) {
-        switch (evt) {
-        case WIFI_MGR_EVT_GOT_IP:
-            lv_label_set_text_fmt(s_wifi_info_status_label, "Status: Connected (%s)",
-                                   wifi_manager_get_connected_ssid());
-            lv_obj_set_style_text_color(s_wifi_info_status_label, lv_color_hex(0x2ECC71), 0);
-            lv_label_set_text_fmt(s_wifi_info_addr_label, "IP: %s\nGateway: %s",
-                                   wifi_manager_get_ip_str(), wifi_manager_get_gateway_str());
-            break;
-        case WIFI_MGR_EVT_DISCONNECTED:
-        case WIFI_MGR_EVT_CONNECT_FAILED:
-            lv_label_set_text(s_wifi_info_status_label, "Status: Disconnected");
-            lv_obj_set_style_text_color(s_wifi_info_status_label, lv_color_hex(0xE74C3C), 0);
-            break;
-        default:
-            break;
-        }
-    }
-}
-
-static void use_dhcp_btn_cb(lv_event_t *e)
-{
-    wifi_manager_use_dhcp();
-    ui_tool_screen_show_connecting("Requesting DHCP address...");
-}
-
-static void wifi_status_screen_delete_cb(lv_event_t *e)
-{
-    if (s_wifi_info_timer) {
-        lv_timer_del(s_wifi_info_timer);
-        s_wifi_info_timer = NULL;
-    }
-}
-
-static void static_ip_entry_btn_cb(lv_event_t *e)
-{
-    show_static_ip_entry_screen();
-}
-
-static void connect_to_tool_screen_btn_cb(lv_event_t *e)
-{
-    if (s_wifi_info_timer) {
-        lv_timer_del(s_wifi_info_timer);
-        s_wifi_info_timer = NULL;
-    }
-    ui_tool_screen_show_ip_entry();
-}
-
-static void view_results_btn_cb(lv_event_t *e)
-{
-    if (s_wifi_info_timer) {
-        lv_timer_del(s_wifi_info_timer);
-        s_wifi_info_timer = NULL;
-    }
-    ui_main_screen_show();
-}
-
-static void static_ip_field_focused_cb(lv_event_t *e)
-{
-    lv_obj_t *kb = (lv_obj_t *)lv_event_get_user_data(e);
-    lv_obj_t *ta = lv_event_get_target_obj(e);
-    lv_keyboard_set_textarea(kb, ta);
-}
-
-static void static_ip_apply_cb(lv_event_t *e)
-{
-    const char *ip = lv_textarea_get_text(s_ta_static_ip);
-    const char *gw = lv_textarea_get_text(s_ta_static_gw);
-    snprintf(s_last_static_ip, sizeof(s_last_static_ip), "%s", ip);
-    snprintf(s_last_static_gw, sizeof(s_last_static_gw), "%s", gw);
-    /* We're already connected - this only changes IP addressing on the
-     * existing link, not a WiFi reconnect, so apply and go straight back
-     * to the status screen (its own poll timer picks up the resulting
-     * GOT_IP and refreshes the displayed IP/gateway within ~300ms). */
-    wifi_manager_set_static_ip(ip, DEFAULT_STATIC_NETMASK, gw);
-    show_wifi_status_screen();
-}
-
-static void static_ip_back_cb(lv_event_t *e)
-{
-    show_wifi_status_screen();
-}
-
-static void show_static_ip_entry_screen(void)
-{
-    lv_obj_t *scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x1E1E2E), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-    lv_obj_t *title = lv_label_create(scr);
-    lv_label_set_text(title, "Set Static IP");
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
-
-    s_ta_static_ip = lv_textarea_create(scr);
-    lv_textarea_set_one_line(s_ta_static_ip, true);
-    lv_textarea_set_placeholder_text(s_ta_static_ip, "IP address");
-    lv_textarea_set_text(s_ta_static_ip, s_last_static_ip);
-    lv_obj_set_width(s_ta_static_ip, lv_pct(40));
-    lv_obj_align(s_ta_static_ip, LV_ALIGN_TOP_LEFT, 16, 56);
-
-    s_ta_static_gw = lv_textarea_create(scr);
-    lv_textarea_set_one_line(s_ta_static_gw, true);
-    lv_textarea_set_placeholder_text(s_ta_static_gw, "Gateway");
-    lv_textarea_set_text(s_ta_static_gw, s_last_static_gw);
-    lv_obj_set_width(s_ta_static_gw, lv_pct(40));
-    lv_obj_align_to(s_ta_static_gw, s_ta_static_ip, LV_ALIGN_OUT_RIGHT_MID, 12, 0);
-
-    lv_obj_t *back_btn = lv_btn_create(scr);
-    lv_obj_align(back_btn, LV_ALIGN_TOP_LEFT, 12, 12);
-    lv_obj_add_event_cb(back_btn, static_ip_back_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *back_label = lv_label_create(back_btn);
-    lv_label_set_text(back_label, LV_SYMBOL_LEFT);
-
-    lv_obj_t *apply_btn = lv_btn_create(scr);
-    lv_obj_align_to(apply_btn, s_ta_static_gw, LV_ALIGN_OUT_RIGHT_MID, 12, 0);
-    lv_obj_add_event_cb(apply_btn, static_ip_apply_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *apply_label = lv_label_create(apply_btn);
-    lv_label_set_text(apply_label, "Apply");
-
-    lv_obj_t *kb = lv_keyboard_create(scr);
-    lv_keyboard_set_textarea(kb, s_ta_static_ip);
-    lv_obj_add_event_cb(s_ta_static_ip, static_ip_field_focused_cb, LV_EVENT_FOCUSED, kb);
-    lv_obj_add_event_cb(s_ta_static_gw, static_ip_field_focused_cb, LV_EVENT_FOCUSED, kb);
-
-    ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
-    swap_screen(scr);
-}
-
-static void show_wifi_status_screen(void)
-{
-    lv_obj_t *scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x1E1E2E), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-    lv_obj_t *title = lv_label_create(scr);
-    lv_label_set_text(title, "WiFi Connection");
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 40);
-
-    s_wifi_info_status_label = lv_label_create(scr);
-    lv_label_set_text_fmt(s_wifi_info_status_label, "Status: Connected (%s)", wifi_manager_get_connected_ssid());
-    lv_obj_set_style_text_color(s_wifi_info_status_label, lv_color_hex(0x2ECC71), 0);
-    lv_obj_set_style_text_font(s_wifi_info_status_label, &lv_font_montserrat_20, 0);
-    lv_obj_align(s_wifi_info_status_label, LV_ALIGN_CENTER, 0, -30);
-
-    s_wifi_info_addr_label = lv_label_create(scr);
-    lv_label_set_text_fmt(s_wifi_info_addr_label, "IP: %s\nGateway: %s%s",
-                           wifi_manager_get_ip_str(), wifi_manager_get_gateway_str(),
-                           wifi_manager_is_static_ip_enabled() ? "\n(static)" : "\n(DHCP)");
-    lv_obj_set_style_text_color(s_wifi_info_addr_label, lv_color_hex(0xAAAAAA), 0);
-    lv_obj_set_style_text_font(s_wifi_info_addr_label, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_align(s_wifi_info_addr_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_wifi_info_addr_label, LV_ALIGN_CENTER, 0, 30);
-
-    lv_obj_t *static_ip_btn = lv_btn_create(scr);
-    lv_obj_align(static_ip_btn, LV_ALIGN_BOTTOM_MID, -110, -70);
-    lv_obj_add_event_cb(static_ip_btn, static_ip_entry_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *static_ip_label = lv_label_create(static_ip_btn);
-    lv_label_set_text(static_ip_label, "Set Static IP");
-
-    lv_obj_t *dhcp_btn = lv_btn_create(scr);
-    lv_obj_align(dhcp_btn, LV_ALIGN_BOTTOM_MID, 110, -70);
-    lv_obj_add_event_cb(dhcp_btn, use_dhcp_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *dhcp_label = lv_label_create(dhcp_btn);
-    lv_label_set_text(dhcp_label, "Use Default (DHCP)");
-
-    lv_obj_t *connect_tool_btn = lv_btn_create(scr);
-    lv_obj_align(connect_tool_btn, LV_ALIGN_BOTTOM_MID, -100, -20);
-    lv_obj_set_style_bg_color(connect_tool_btn, lv_color_hex(0x2ECC71), 0);
-    lv_obj_add_event_cb(connect_tool_btn, connect_to_tool_screen_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *connect_tool_label = lv_label_create(connect_tool_btn);
-    lv_label_set_text(connect_tool_label, "Connect to Tool");
-
-    lv_obj_t *view_results_btn = lv_btn_create(scr);
-    lv_obj_align(view_results_btn, LV_ALIGN_BOTTOM_MID, 100, -20);
-    lv_obj_add_event_cb(view_results_btn, view_results_btn_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *view_results_label = lv_label_create(view_results_btn);
-    lv_label_set_text(view_results_label, "View Results");
-
-    ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
-    lv_obj_add_event_cb(scr, wifi_status_screen_delete_cb, LV_EVENT_DELETE, NULL);
-    swap_screen(scr);
-
-    if (s_wifi_info_timer) {
-        lv_timer_del(s_wifi_info_timer);
-    }
-    s_wifi_info_timer = lv_timer_create(wifi_info_poll_cb, 300, NULL);
-}
-
-void ui_tool_screen_show_wifi_status(void)
-{
-    show_wifi_status_screen();
-}
-
-void ui_tool_screen_show_connecting(const char *message)
-{
-    lv_obj_t *scr = build_connecting_screen(message);
-    ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
-    lv_obj_add_event_cb(scr, wifi_wait_screen_delete_cb, LV_EVENT_DELETE, NULL);
-    swap_screen(scr);
-    s_wifi_wait_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(WIFI_CONNECT_TIMEOUT_MS);
-    s_wifi_wait_timer = lv_timer_create(wifi_wait_poll_cb, 200, NULL);
 }
 
 /* --- Dedicated tool-connection screen: stays up for the whole lifetime of
@@ -461,7 +123,7 @@ static void tool_connect_wifi_status_cb(lv_event_t *e)
         lv_timer_del(s_tool_connect_timer);
         s_tool_connect_timer = NULL;
     }
-    show_wifi_status_screen();
+    ui_wifi_screen_show_info();
 }
 
 /*
@@ -483,9 +145,8 @@ static void show_tool_connecting_screen(const char *ip, uint16_t port, bool fres
     lv_obj_align(s_tool_connect_spinner, LV_ALIGN_CENTER, 0, -80);
 
     lv_obj_t *esp_info = lv_label_create(scr);
-    lv_label_set_text_fmt(esp_info, "WiFi: %s   IP: %s   Gateway: %s",
-                           wifi_manager_get_connected_ssid(),
-                           wifi_manager_get_ip_str(), wifi_manager_get_gateway_str());
+    lv_label_set_text_fmt(esp_info, "AP: %s   IP: %s",
+                           wifi_manager_get_ssid(), wifi_manager_get_ip_str());
     lv_obj_set_style_text_color(esp_info, lv_color_hex(0xAAAAAA), 0);
     lv_obj_set_style_text_font(esp_info, &lv_font_montserrat_16, 0);
     lv_obj_align(esp_info, LV_ALIGN_CENTER, 0, -20);

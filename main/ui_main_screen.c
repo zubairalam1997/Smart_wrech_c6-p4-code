@@ -75,6 +75,18 @@ static void apply_result(const op_tightening_result_t *r)
     refresh_table();
 }
 
+static void refresh_wifi_status_label(void)
+{
+    if (!s_wifi_status_label) {
+        return;
+    }
+    if (wifi_manager_is_station_connected()) {
+        lv_label_set_text_fmt(s_wifi_status_label, "WiFi: Tool joined AP (%s)", wifi_manager_get_ssid());
+    } else {
+        lv_label_set_text_fmt(s_wifi_status_label, "WiFi: AP up (%s), tool not joined", wifi_manager_get_ssid());
+    }
+}
+
 static void result_poll_cb(lv_timer_t *timer)
 {
     op_event_msg_t msg;
@@ -97,17 +109,7 @@ static void result_poll_cb(lv_timer_t *timer)
     wifi_mgr_event_t wevt;
     QueueHandle_t wq = wifi_manager_get_event_queue();
     while (xQueueReceive(wq, &wevt, 0) == pdTRUE) {
-        switch (wevt) {
-        case WIFI_MGR_EVT_GOT_IP:
-            lv_label_set_text_fmt(s_wifi_status_label, "WiFi: Connected (%s)", wifi_manager_get_connected_ssid());
-            break;
-        case WIFI_MGR_EVT_DISCONNECTED:
-        case WIFI_MGR_EVT_CONNECT_FAILED:
-            lv_label_set_text(s_wifi_status_label, "WiFi: Disconnected");
-            break;
-        default:
-            break;
-        }
+        refresh_wifi_status_label();
     }
 }
 
@@ -133,8 +135,8 @@ void ui_main_screen_show(void)
 
     /* Connection status, top-left */
     s_wifi_status_label = lv_label_create(scr);
-    lv_label_set_text_fmt(s_wifi_status_label, "WiFi: Connected (%s)", wifi_manager_get_connected_ssid());
     lv_obj_set_style_text_color(s_wifi_status_label, lv_color_hex(0xAAAAAA), 0);
+    refresh_wifi_status_label();
     lv_obj_align(s_wifi_status_label, LV_ALIGN_TOP_LEFT, 12, 14);
 
     s_tool_status_label = lv_label_create(scr);
