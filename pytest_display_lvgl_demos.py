@@ -16,3 +16,4 @@ from pytest_embedded import Dut
 def test_example_lvgl_demos(dut: Dut) -> None:
     dut.expect_exact('app_main: Display LVGL demo')
     dut.expect_exact('main_task: Returned from app_main()')
+    #save
