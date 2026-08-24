@@ -27,6 +27,14 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "Starting torque tightening station firmware for ESP32-P4-Function-EV-Board");
 
+    /* Bring up WiFi/NVS before the display+LVGL task exists. nvs_flash_init()
+     * and esp_wifi_init() can trigger a flash erase/write (e.g. first boot
+     * after a partition table or NVS format change), which briefly disables
+     * the flash cache on both cores - doing this before any other task is
+     * running removes the only other task (LVGL) that could otherwise be
+     * caught mid-execution on the other core during that window. */
+    ESP_ERROR_CHECK(wifi_manager_init(AP_SSID, AP_PASSWORD));
+
     /* Initialize display + touch + LVGL via BSP */
     bsp_display_cfg_t cfg = {
         .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
@@ -48,8 +56,6 @@ void app_main(void)
     };
     bsp_display_start_with_config(&cfg);
     bsp_display_backlight_on();
-
-    ESP_ERROR_CHECK(wifi_manager_init(AP_SSID, AP_PASSWORD));
 
     /* LVGL calls must be wrapped in lock/unlock when done outside the LVGL task */
     bsp_display_lock(0);

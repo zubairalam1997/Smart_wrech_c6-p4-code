@@ -35,6 +35,14 @@ CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
 
+# ESP-Hosted's esp_wifi_init()/esp_wifi_start() go over an SDIO RPC call
+# chain deeper than plain local WiFi - the IDF default of 3584 bytes for
+# the main task overflows partway through it (crashes as an unrelated-looking
+# "esp_task_stack_is_sane_cache_disabled" assert during the NVS/PHY flash
+# access that happens to follow). Espressif's own ESP-Hosted host examples
+# (e.g. host_openthread_cli) raise this to 6144 for the same reason.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
 ## LVGL9 ##
 CONFIG_LV_CONF_SKIP=y
 CONFIG_LV_BUILD_EXAMPLES=n
