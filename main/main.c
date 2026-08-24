@@ -10,6 +10,7 @@
  */
 
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "bsp/esp-bsp.h"
 #include "lvgl.h"
 
@@ -17,6 +18,27 @@
 #include "ui_tool_screen.h"
 
 static const char *TAG = "app_main";
+
+/*
+ * ESP32-P4 registers its ~8KB TCM as plain MALLOC_CAP_INTERNAL heap (see
+ * esp-idf/components/heap/port/esp32p4/memory_layout.c), and FreeRTOS's own
+ * Timer Service task can end up with its stack allocated there purely by
+ * chance - but the sanity check ESP-IDF runs before any NVS/flash access
+ * (esp_task_stack_is_sane_cache_disabled(), cache_utils.c) doesn't treat TCM
+ * as safe, so the very first NVS access aborts (matches upstream esp-idf
+ * issue #15996, "ESP32-P4 TimerTask stack allocated in TCM memory crashes").
+ * Claiming the whole TCM pool here - before vTaskStartScheduler() creates
+ * any task - forces every task stack onto ordinary DRAM instead. This
+ * allocation is deliberately never freed.
+ */
+__attribute__((constructor))
+static void reserve_tcm_so_no_task_stack_lands_there(void)
+{
+    size_t tcm_free = heap_caps_get_free_size(MALLOC_CAP_TCM);
+    if (tcm_free > 32) {
+        heap_caps_malloc(tcm_free - 32, MALLOC_CAP_TCM);
+    }
+}
 
 /* Provision these exact SSID/password into the tool's own WiFi dashboard
  * once - it then auto-joins this AP whenever it's broadcasting. */
