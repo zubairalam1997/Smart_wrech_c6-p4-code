@@ -126,6 +126,15 @@ static void tool_connect_wifi_status_cb(lv_event_t *e)
     ui_wifi_screen_show_info();
 }
 
+static void tool_connect_view_results_cb(lv_event_t *e)
+{
+    if (s_tool_connect_timer) {
+        lv_timer_del(s_tool_connect_timer);
+        s_tool_connect_timer = NULL;
+    }
+    ui_main_screen_show();
+}
+
 /*
  * fresh_attempt=true: actually starting a new connection - shows the
  * spinner/"Connecting..." state and (re)arms the 12s timeout.
@@ -176,6 +185,13 @@ static void show_tool_connecting_screen(const char *ip, uint16_t port, bool fres
     lv_obj_t *wifi_status_label = lv_label_create(wifi_status_btn);
     lv_label_set_text(wifi_status_label, "WiFi Status");
 
+    lv_obj_t *view_results_btn = lv_btn_create(scr);
+    lv_obj_align(view_results_btn, LV_ALIGN_CENTER, 0, 150);
+    lv_obj_set_style_bg_color(view_results_btn, lv_color_hex(0x2ECC71), 0);
+    lv_obj_add_event_cb(view_results_btn, tool_connect_view_results_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *view_results_label = lv_label_create(view_results_btn);
+    lv_label_set_text(view_results_label, "View Results");
+
     ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
     lv_obj_add_event_cb(scr, tool_connect_screen_delete_cb, LV_EVENT_DELETE, NULL);
     swap_screen(scr);
@@ -195,6 +211,11 @@ static void no_tool_yet_connect_btn_cb(lv_event_t *e)
     ui_tool_screen_show_ip_entry();
 }
 
+static void no_tool_yet_view_results_cb(lv_event_t *e)
+{
+    ui_main_screen_show();
+}
+
 static void show_no_tool_status_screen(void)
 {
     lv_obj_t *scr = lv_obj_create(NULL);
@@ -208,10 +229,16 @@ static void show_no_tool_status_screen(void)
     lv_obj_align(label, LV_ALIGN_CENTER, 0, -20);
 
     lv_obj_t *btn = lv_btn_create(scr);
-    lv_obj_align(btn, LV_ALIGN_CENTER, 0, 30);
+    lv_obj_align(btn, LV_ALIGN_CENTER, -90, 30);
     lv_obj_add_event_cb(btn, no_tool_yet_connect_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *btn_label = lv_label_create(btn);
     lv_label_set_text(btn_label, "Connect to Tool");
+
+    lv_obj_t *results_btn = lv_btn_create(scr);
+    lv_obj_align(results_btn, LV_ALIGN_CENTER, 90, 30);
+    lv_obj_add_event_cb(results_btn, no_tool_yet_view_results_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *results_label = lv_label_create(results_btn);
+    lv_label_set_text(results_label, "View Results");
 
     ui_nav_bar_add(scr, LV_ALIGN_TOP_RIGHT);
     swap_screen(scr);
