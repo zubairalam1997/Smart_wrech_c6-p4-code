@@ -74,3 +74,39 @@ You can also try this example using ESP Launchpad:
 <a href="https://espressif.github.io/esp-launchpad/?flashConfigURL=https://espressif.github.io/esp-bsp/config.toml&app=display_lvgl_demos-">
     <img alt="Try it with ESP Launchpad" src="https://espressif.github.io/esp-launchpad/assets/try_with_launchpad.png" width="250" height="70">
 </a>
+
+
+#Command to flash firmware
+#idf.py -D SDKCONFIG_DEFAULTS=sdkconfig.bsp.esp32_p4_function_ev_board -p <PORT> flash monitor
+#This is a project-level helper command, not a raw file — idf.py reads build/flasher_args.json and writes three binaries to the chip:
+
+Offset	File
+0x2000	build/bootloader/bootloader.bin
+0x8000	build/partition_table/partition-table.bin
+0x10000	build/display_lvgl_demos.bin ← the actual app (all the Wi-Fi AP, Open Protocol, UI, USB terminal functionality)
+
+## What this app actually is (the rest of this README is stale BSP-example boilerplate)
+
+A torque-tightening station for the ESP32-P4-Function-EV-Board + 7" touch
+LCD. The **first screen now asks which tool is in use**:
+
+- **WiFi Tool** - the original flow, unchanged: the onboard ESP32-C6
+  co-processor hosts a permanent offline WiFi AP, the Durofix tool joins it
+  and talks Open Protocol (TCP), and results show OK/NOT OK, torque, angle,
+  timestamp in `ui_main_screen.c`'s table.
+- **Bluetooth Smart Wrench** - new flow: the same onboard C6's BLE radio
+  (bridged to this chip's NimBLE host via ESP-Hosted, since the P4 itself
+  has no radio) scans for a wrench advertising as `XHXL*`
+  (`ui_ble_scan_screen.c`), tap one to connect, and decoded results (UID,
+  battery, torque, angle, OK) appear live in `ui_ble_results_screen.c`'s
+  table. This protocol (frame format, CRC, field offsets) was proven first
+  against real hardware in the sibling `smart_wrench/firmware` project and
+  its `tools/web_ble_tester/` browser dashboard - see that project's
+  `docs/protocol_notes.md` for exactly what's confirmed.
+
+Only one of the two radios ever starts per boot - switching tools means
+rebooting back to this chooser, not a live hot-swap (see
+`ui_device_select_screen.c` for why). **Neither the WiFi+Durofix
+regression risk from this change nor the brand-new BLE-over-ESP-Hosted
+path has been tested on physical hardware yet** - this has only been
+build-verified (`idf.py build` for `esp32p4`, clean, zero warnings).
